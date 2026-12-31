@@ -67,10 +67,16 @@ pub async fn mcp_handler(State(state): State<AppState>, req: axum::extract::Requ
     umami_mcp::handle_mcp_request(&state.config, &state.db, api_router, req).await
 }
 
+const DEFAULT_TRACKER_SCRIPT: &str = include_str!("../assets/script.js");
+const DEFAULT_RECORDER_SCRIPT: &str = include_str!("../assets/recorder.js");
+
 pub async fn tracker_script(State(state): State<AppState>) -> Response {
     serve_script_file(
         state.config.tracker_script_path.as_deref(),
-        "/* umami tracker script not configured */",
+        state.config.static_dir.as_deref(),
+        "script.js",
+        DEFAULT_TRACKER_SCRIPT,
+        state.config.collect_api_endpoint.as_deref(),
     )
     .await
 }
@@ -78,13 +84,22 @@ pub async fn tracker_script(State(state): State<AppState>) -> Response {
 pub async fn recorder_script(State(state): State<AppState>) -> Response {
     serve_script_file(
         state.config.recorder_script_path.as_deref(),
-        "/* umami recorder script not configured */",
+        state.config.static_dir.as_deref(),
+        "recorder.js",
+        DEFAULT_RECORDER_SCRIPT,
+        None,
     )
     .await
 }
 
-async fn serve_script_file(path: Option<&std::path::Path>, fallback: &'static str) -> Response {
-    let contents = match path {
+async fn serve_script_file(
+    explicit_path: Option<&std::path::Path>,
+    static_dir: Option<&std::path::Path>,
+    static_filename: &str,
+    embedded_default: &'static str,
+    collect_api_endpoint: Option<&str>,
+) -> Response {
+    let mut contents = match explicit_path {
         Some(p) => match tokio::fs::read_to_string(p).await {
             Ok(contents) => contents,
             Err(_) => {
@@ -92,8 +107,25 @@ async fn serve_script_file(path: Option<&std::path::Path>, fallback: &'static st
                     .into_response();
             }
         },
-        None => fallback.to_string(),
+        None => {
+            if let Some(dir) = static_dir
+                && let Ok(c) = tokio::fs::read_to_string(dir.join(static_filename)).await
+            {
+                c
+            } else {
+                embedded_default.to_string()
+            }
+        }
     };
+    if let Some(ep) = collect_api_endpoint
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let normalized = format!("/{}", ep.trim_matches('/'));
+        if normalized != "/" && normalized != "/api/send" {
+            contents = contents.replace("/api/send", &normalized);
+        }
+    }
     (
         StatusCode::OK,
         [

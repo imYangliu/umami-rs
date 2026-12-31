@@ -2,7 +2,9 @@
 /.git/
 /.github/
 /docs/
-/frontend/
+/frontend/dist/
+/frontend/node_modules/
+/frontend/.umami-upstream/
 README*.md
 CONTRIBUTING.md
 SECURITY.md

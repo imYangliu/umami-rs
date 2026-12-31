@@ -111,29 +111,54 @@ server {
 }
 ```
 
-### 方案 B：单进程内置静态托管（`STATIC_DIR`）
-指定包含静态 SPA `index.html` 的目录：
+### 方案 B：单进程 / All-in-One Docker 内置托管（`STATIC_DIR`）
+仓库默认 `Dockerfile` 会从 `frontend/` 构建纯静态 Vite SPA 并打包至 `/app/public`（`STATIC_DIR=/app/public`），以 UID/GID `1000:1000` 非 root 用户运行，默认 SQLite WAL 数据路径为 `/data/umami.db`。
+
+也可以为独立的 `umami-server` 二进制指定静态前端目录：
 
 ```bash
 STATIC_DIR=/var/www/umami-frontend/dist \
-TRACKER_SCRIPT_PATH=/var/www/umami-frontend/dist/script.js \
-RECORDER_SCRIPT_PATH=/var/www/umami-frontend/dist/recorder.js \
 APP_SECRET="$APP_SECRET" \
 ./umami-server
 ```
 
-- 前端 SPA 路由（如 `/websites/abc`、`/settings`）正常返回 **HTTP 200** 与 `index.html`。
+- 当请求头 `Accept` 包含 `text/html` 时，前端 SPA 路由（如 `/websites/abc`、`/settings`）正常返回 **HTTP 200** 与 `index.html`。
 - 未知 `/api/*` 请求依然返回 **JSON HTTP 404**。
-- 若显式配置的 `TRACKER_SCRIPT_PATH` / `RECORDER_SCRIPT_PATH` 文件缺失，会返回不可缓存的 **HTTP 404**（绝不会静默返回被缓存的空 200）。
+- 探针/录屏脚本解析优先级：显式 `TRACKER_SCRIPT_PATH` / `RECORDER_SCRIPT_PATH`（缺失时返回不可缓存的 **HTTP 404**）→ `<STATIC_DIR>/script.js`（`recorder.js`）→ 内置默认 Umami v3 脚本。
 
 ---
 
-## 防广告拦截自定义别名
+## 防广告拦截别名与自定义 IP 请求头
 
 ```bash
 TRACKER_SCRIPT_NAME="stats.js,metrics.js"
 COLLECT_API_ENDPOINT="/api/collect"
+CLIENT_IP_HEADER="x-real-ip"
 ```
+
+- 设置 `COLLECT_API_ENDPOINT` 后，`umami-server` 会同时注册对应 `POST` 路由并自动重写探针脚本与别名中的 `"/api/send"`。
+- 设置 `CLIENT_IP_HEADER` 后，GeoIP 与会话哈希会优先读取该请求头，缺失或为空时自动回退到标准代理头。
+
+---
+
+## 从官方 Umami（Prisma PostgreSQL）无损迁移
+
+使用内置 `import-prisma` 子命令可将官方 Umami v3 Prisma PostgreSQL 数据库（`"user"` 表）在单个原子事务中无损迁移至 SQLite WAL 或 `umami-rs` PostgreSQL，并逐表校验行数一致性：
+
+```bash
+# 迁移至 SQLite WAL（单容器默认模式）
+umami-server import-prisma \
+  --from "postgresql://umami:password@127.0.0.1:5432/umami" \
+  --to "sqlite:///data/umami.db?mode=rwc" \
+  --force
+
+# 或迁移至全新的 umami-rs PostgreSQL 数据库
+umami-server import-prisma \
+  --from "postgresql://umami:password@old-db:5432/umami" \
+  --to "postgresql://umami:password@new-db:5432/umami"
+```
+
+若省略 `--to` 则使用环境变量 `DATABASE_URL`；不加 `--force` 时若目标库已有站点或事件将安全拒绝覆盖。
 
 ---
 

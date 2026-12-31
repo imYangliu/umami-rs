@@ -42,6 +42,7 @@ pub struct AppConfig {
     pub ignore_ip: Vec<String>,
     pub ignore_asn: Vec<u32>,
     pub skip_location_headers: bool,
+    pub client_ip_header: Option<String>,
     pub geolite_db_path: Option<PathBuf>,
     pub geolite_asn_db_path: Option<PathBuf>,
     pub cors_max_age: u64,
@@ -188,6 +189,7 @@ impl AppConfig {
                 })
                 .unwrap_or_default(),
             skip_location_headers: env_bool("SKIP_LOCATION_HEADERS"),
+            client_ip_header: env_opt("CLIENT_IP_HEADER").map(|s| s.to_ascii_lowercase()),
             geolite_db_path: env_opt("GEOLITE_DB_PATH").map(PathBuf::from),
             geolite_asn_db_path: env_opt("GEOLITE_ASN_DB_PATH").map(PathBuf::from),
             cors_max_age: env_opt("CORS_MAX_AGE")

@@ -24,7 +24,8 @@
 - **空闲内存低 24.7–61.2 倍**：**`3.5–8.7 MiB`** 对比官方 **`214.2 MiB`**（SQLite 模式还彻底省去 Postgres 容器开销）。
 - **吞吐最高提升 49.6 倍**：`/api/heartbeat` 达 **`17,589 RPS`**，SQLite `/api/send` 达 **`3,491.6 RPS`**（0 错误、0 丢失），PG17 异步 `UNNEST` `/api/send` 达 **`2,543.6 RPS`**（0 错误、**`24,603 / 24,603` 落盘**）。
 - **双数据库引擎**：SQLite（WAL + 原生 Rust `chrono-tz`/`regexp` UDF）与 PostgreSQL（29 张完全一致的物理表，已通过 PG 17 实机验证）。
-- **100% 对标 Umami v3.5.1 API**：完整覆盖 147 个 OpenAPI 路径（163 个上游路由处理器），通过上游 **279/279** Playwright API 黑盒测试与 **25/25** Rust 单元/集成测试。
+- **100% 对标 Umami v3.5.1 API**：完整覆盖 147 个 OpenAPI 路径（163 个上游路由处理器），通过上游 **279/279** Playwright API 黑盒测试与 **31/31** Rust 单元/集成测试。
+- **开箱即用生产特性**：内置 `script.js` / `recorder.js` 并支持 `COLLECT_API_ENDPOINT` 自动重写、支持 `CLIENT_IP_HEADER` 自定义反代 IP 头、All-in-One Docker 镜像内置纯静态 Vite SPA（`STATIC_DIR=/app/public`），以及无损迁移命令 `umami-server import-prisma`。
 - **生产级安全加固**：强制校验非空非占位 `APP_SECRET`、`schema_meta` 一次性管理员初始化（删除后重启绝不复活）、全局强制 2FA 绑定拦截、严格的分享/看板行级隐私隔离、回放流式解压炸弹防护、`spawn_blocking` 异步加密卸载，以及 `SIGTERM` 优雅停机刷盘。
 - **内置只读 MCP 服务（`/mcp`）**：支持 Streamable HTTP（仅 API Key 鉴权，暴露 23 个只读工具），进程内直接派发零网络跳数。
 
@@ -94,12 +95,19 @@ docker compose --profile postgres up -d --build
 
 ---
 
-## 前端部署方式
+## 前端部署与数据迁移
 
-1. **前后端分离（推荐）**：将静态构建的 Umami v3 前端部署至 Cloudflare Pages、Netlify、Vercel 或 Nginx，将 `/api/*`、`/script.js`、`/recorder.js`、`/q/*`、`/p/*` 反向代理至 `umami-server`。
-2. **单进程内嵌托管**：设置 `STATIC_DIR=/path/to/dist`（以及可选的 `TRACKER_SCRIPT_PATH`、`RECORDER_SCRIPT_PATH`）。前端 SPA 路由返回 HTTP `200` 与 `index.html`，未知 `/api/*` 依然返回 JSON `404`。
+1. **All-in-One 单容器镜像（默认 `Dockerfile`）**：多阶段构建将纯静态 Vite SPA（`frontend/`）打包至 `STATIC_DIR=/app/public`（默认 SQLite WAL 存储于 `/data/umami.db`）。内置 `script.js` / `recorder.js` 会在配置 `COLLECT_API_ENDPOINT` 时自动重写 `"/api/send"`。
+2. **前后端分离**：将静态构建的 Umami v3 前端部署至 Cloudflare Pages、Netlify、Vercel 或 Nginx，将 `/api/*`、`/script.js`、`/recorder.js`、`/q/*`、`/p/*` 反向代理至 `umami-server`。
+3. **从官方 Umami（Prisma PostgreSQL）无损迁移**：
+   ```bash
+   umami-server import-prisma \
+     --from "postgresql://umami:pass@host:5432/umami" \
+     --to "sqlite:///data/umami.db?mode=rwc" \
+     --force
+   ```
 
-详细的 Nginx、systemd、PostgreSQL 与 MCP 配置见：**[docs/DEPLOYMENT.zh-CN.md](./docs/DEPLOYMENT.zh-CN.md)**。
+详细的 Nginx、systemd、PostgreSQL、All-in-One、迁移与 MCP 配置见：**[docs/DEPLOYMENT.zh-CN.md](./docs/DEPLOYMENT.zh-CN.md)**。
 
 ---
 
@@ -137,10 +145,11 @@ crates/
 | `INGEST_FLUSH_MS` | 否 | `100` | 微批定时刷盘最大间隔（毫秒）。 |
 | `INGEST_SYNC` | 否 | `0` | 设为 `1` 时每请求同步落盘后再响应（PG17 与 SQLite 均推荐保持默认 `0`）。 |
 | `STATIC_DIR` | 否 | 空 | 可选静态前端目录（SPA 路由返回 HTTP 200）。 |
-| `TRACKER_SCRIPT_PATH` | 否 | 空 | `script.js` 构建产物路径（缺失时返回不可缓存 `404`）。 |
-| `RECORDER_SCRIPT_PATH` | 否 | 空 | `recorder.js` 构建产物路径（缺失时返回不可缓存 `404`）。 |
+| `TRACKER_SCRIPT_PATH` | 否 | 空 | 可选 `script.js` 覆盖路径（缺失返回不可缓存 `404`；未设置时依次回退 `<STATIC_DIR>/script.js` 与内置默认资源）。 |
+| `RECORDER_SCRIPT_PATH` | 否 | 空 | 可选 `recorder.js` 覆盖路径（缺失返回不可缓存 `404`；未设置时依次回退 `<STATIC_DIR>/recorder.js` 与内置默认资源）。 |
 | `TRACKER_SCRIPT_NAME` | 否 | 空 | 逗号分隔的防拦截探针脚本别名。 |
-| `COLLECT_API_ENDPOINT` | 否 | 空 | 可选的 `POST /api/send` 自定义别名路径。 |
+| `COLLECT_API_ENDPOINT` | 否 | 空 | 可选的 `POST /api/send` 自定义别名路径（自动重写探针脚本内的 `"/api/send"`）。 |
+| `CLIENT_IP_HEADER` | 否 | 空 | 可选的自定义反向代理真实客户端 IP 请求头（缺失或为空时自动回退）。 |
 | `MCP_ENABLED` | 否 | `0` | 设为 `1` 开启 `/mcp` Streamable HTTP 服务（仅限 API Key）。 |
 | `CORS_MAX_AGE` | 否 | `86400` | `Access-Control-Max-Age` 缓存秒数。 |
 | `GEOLITE_DB_PATH` | 否 | 空 | MaxMind `GeoLite2-City.mmdb` 文件路径。 |
@@ -150,7 +159,7 @@ crates/
 ## 验证与对比压测
 
 ```bash
-# 代码格式、Clippy 与全量单元/集成测试（25/25 通过）
+# 代码格式、Clippy 与全量单元/集成测试（31/31 通过）
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace

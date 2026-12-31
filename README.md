@@ -24,7 +24,8 @@ English | [简体中文](./README.zh-CN.md)
 - **24.7x–61.2x Lower Idle RAM**: **`3.5–8.7 MiB`** idle vs **`214.2 MiB`** official (zero Postgres container required in SQLite mode).
 - **Up to 49.6x Faster Throughput**: **`17,589 RPS`** on `/api/heartbeat`, **`3,491.6 RPS`** on SQLite `/api/send` (**0 dropped**), **`2,543.6 RPS`** on async `UNNEST` PG17 `/api/send` (**0 errors, 24,603 / 24,603 persisted**).
 - **Dual Database Engines**: SQLite (WAL + native Rust `chrono-tz`/`regexp` UDFs) and PostgreSQL (identical 29-table schema, runtime-verified on PG 17).
-- **100% Umami v3.5.1 API Coverage**: All 147 OpenAPI route paths (163 upstream handlers), passing **279/279** upstream Playwright black-box API tests and **25/25** Rust unit/integration tests.
+- **100% Umami v3.5.1 API Coverage**: All 147 OpenAPI route paths (163 upstream handlers), passing **279/279** upstream Playwright black-box API tests and **31/31** Rust unit/integration tests.
+- **Built-In Production Parity**: Embedded `script.js` / `recorder.js` with automatic `COLLECT_API_ENDPOINT` rewriting, `CLIENT_IP_HEADER` reverse-proxy support, All-in-One Docker image bundling a pure-static Vite SPA (`STATIC_DIR=/app/public`), and lossless `umami-server import-prisma` migration CLI.
 - **Security-Hardened**: Enforced explicit `APP_SECRET`, one-time `schema_meta` admin seeding, full mandatory 2FA enrollment gating, strict share/board privacy isolation, bounded decompression against replay bombs, async `spawn_blocking` crypto offloading, and graceful `SIGTERM` ingestion draining.
 - **Built-In Read-Only MCP Server (`/mcp`)**: Streamable HTTP endpoint (API-key auth only, 23 read-only tools) dispatched in-process with zero extra network hops.
 
@@ -94,14 +95,21 @@ docker compose --profile postgres up -d --build
 
 ---
 
-## Frontend Deployment
+## Frontend Deployment & Migration
 
-`umami-rs` decouples the backend API from the UI:
+`umami-rs` supports both decoupled and All-in-One deployments:
 
-1. **Decoupled SPA (Recommended)**: Host the built static Umami v3 frontend on Cloudflare Pages, Netlify, Vercel, or Nginx, and proxy `/api/*`, `/script.js`, `/recorder.js`, `/q/*`, and `/p/*` to `umami-server`.
-2. **Embedded Single Process**: Set `STATIC_DIR=/path/to/dist` (and optionally `TRACKER_SCRIPT_PATH`, `RECORDER_SCRIPT_PATH`). Client-side routes return HTTP `200` with `index.html`, while unknown `/api/*` routes still return JSON `404`.
+1. **All-in-One Docker Image (Default `Dockerfile`)**: Multi-stage build bundling the pure-static Vite SPA (`frontend/`) at `STATIC_DIR=/app/public` alongside `umami-server` (defaulting to SQLite WAL at `/data/umami.db`). Built-in `script.js` / `recorder.js` assets are embedded and automatically rewrite `"/api/send"` when `COLLECT_API_ENDPOINT` is customized.
+2. **Decoupled SPA**: Host the built static Umami v3 frontend on Cloudflare Pages, Netlify, Vercel, or Nginx, and proxy `/api/*`, `/script.js`, `/recorder.js`, `/q/*`, and `/p/*` to `umami-server`.
+3. **Lossless Migration from Upstream Umami (Prisma PG)**:
+   ```bash
+   umami-server import-prisma \
+     --from "postgresql://umami:pass@host:5432/umami" \
+     --to "sqlite:///data/umami.db?mode=rwc" \
+     --force
+   ```
 
-Detailed Nginx, systemd, PostgreSQL, and MCP recipes: **[docs/DEPLOYMENT.md](./docs/DEPLOYMENT.md)**.
+Detailed Nginx, systemd, PostgreSQL, All-in-One, migration, and MCP recipes: **[docs/DEPLOYMENT.md](./docs/DEPLOYMENT.md)**.
 
 ---
 
@@ -139,10 +147,11 @@ See [.env.example](./.env.example) for the complete template.
 | `INGEST_FLUSH_MS` | No | `100` | Max interval between timed batch flushes. |
 | `INGEST_SYNC` | No | `0` | Set to `1` for synchronous write-before-response (default `0` recommended for both PG17 and SQLite). |
 | `STATIC_DIR` | No | unset | Optional static SPA directory served with HTTP 200 fallback. |
-| `TRACKER_SCRIPT_PATH` | No | unset | Path to built `script.js` (missing returns non-cacheable `404`). |
-| `RECORDER_SCRIPT_PATH` | No | unset | Path to built `recorder.js` (missing returns non-cacheable `404`). |
+| `TRACKER_SCRIPT_PATH` | No | unset | Optional override path to `script.js` (missing returns non-cacheable `404`; otherwise uses `<STATIC_DIR>/script.js` or embedded default). |
+| `RECORDER_SCRIPT_PATH` | No | unset | Optional override path to `recorder.js` (missing returns non-cacheable `404`; otherwise uses `<STATIC_DIR>/recorder.js` or embedded default). |
 | `TRACKER_SCRIPT_NAME` | No | unset | Comma-separated ad-blocker-friendly script aliases. |
-| `COLLECT_API_ENDPOINT` | No | unset | Optional alias path for `POST /api/send`. |
+| `COLLECT_API_ENDPOINT` | No | unset | Optional alias path for `POST /api/send` (automatically rewrites `"/api/send"` in served tracker scripts). |
+| `CLIENT_IP_HEADER` | No | unset | Optional custom reverse-proxy header for real client IP lookup (falls back cleanly when blank/missing). |
 | `MCP_ENABLED` | No | `0` | Set to `1` to expose Streamable HTTP `/mcp` (API keys only). |
 | `CORS_MAX_AGE` | No | `86400` | `Access-Control-Max-Age` duration in seconds. |
 | `GEOLITE_DB_PATH` | No | unset | Path to MaxMind `GeoLite2-City.mmdb`. |
@@ -152,7 +161,7 @@ See [.env.example](./.env.example) for the complete template.
 ## Verification
 
 ```bash
-# Lint, unit & integration tests (25/25 passing)
+# Lint, unit & integration tests (31/31 passing)
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace

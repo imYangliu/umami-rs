@@ -499,11 +499,10 @@ async fn call_internal(
         builder.body(Body::empty())
     }
     .map_err(|e| (400, e.to_string()))?;
-    let res = router
-        .clone()
-        .oneshot(req)
-        .await
-        .map_err(|e| (500u16, e.to_string()))?;
+    let res = match router.clone().oneshot(req).await {
+        Ok(res) => res,
+        Err(never) => match never {},
+    };
     let status = res.status().as_u16();
     let bytes = axum::body::to_bytes(res.into_body(), 4 * 1024 * 1024)
         .await

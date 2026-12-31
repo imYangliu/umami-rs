@@ -1517,4 +1517,32 @@ mod tests {
         assert_eq!(headers[header::ACCESS_CONTROL_MAX_AGE], "42");
         std::fs::remove_dir_all(dir).unwrap();
     }
+
+    #[tokio::test]
+    async fn embedded_tracker_script_alias_rewrites_collect_endpoint() {
+        let db = DbPools::connect_and_migrate("sqlite::memory:")
+            .await
+            .unwrap();
+        let mut cfg = AppConfig::from_env_with_secret("test").unwrap();
+        cfg.tracker_script_names = vec!["p.js".to_string()];
+        cfg.collect_api_endpoint = Some("/api/c".to_string());
+        cfg.ingest_sync = true;
+        let ingest = umami_ingest::IngestHandle::start(db.clone(), &cfg);
+        let app = build_router(AppState {
+            config: Arc::new(cfg),
+            db,
+            ingest,
+        });
+        let res = app
+            .oneshot(Request::builder().uri("/p.js").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(res.into_body(), 1024 * 1024)
+            .await
+            .unwrap();
+        let js = String::from_utf8(bytes.to_vec()).unwrap();
+        assert!(js.contains("/api/c"));
+        assert!(!js.contains("/api/send"));
+    }
 }

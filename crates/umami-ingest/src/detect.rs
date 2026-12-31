@@ -64,46 +64,64 @@ fn normalize_ip(raw: &str) -> String {
     s.to_string()
 }
 
-pub fn get_ip_address(headers: &HeaderMap, cloud_mode: bool) -> String {
+fn parse_ip_header_value(name_lower: &str, val: &str) -> Option<String> {
+    let val = val.trim();
+    if val.is_empty() {
+        return None;
+    }
+    if name_lower == "x-forwarded-for" {
+        val.split(',')
+            .map(str::trim)
+            .find(|s| !s.is_empty())
+            .map(normalize_ip)
+    } else if name_lower == "forwarded" {
+        for elem in val.split(',') {
+            for param in elem.split(';') {
+                let p = param.trim();
+                if p.len() > 4 && p[..4].eq_ignore_ascii_case("for=") {
+                    let node = p[4..].trim().trim_matches('"');
+                    if !node.is_empty()
+                        && !node.eq_ignore_ascii_case("unknown")
+                        && !node.starts_with('_')
+                    {
+                        return Some(normalize_ip(node));
+                    }
+                }
+            }
+        }
+        None
+    } else {
+        Some(normalize_ip(val))
+    }
+}
+
+pub fn get_ip_address(
+    headers: &HeaderMap,
+    cloud_mode: bool,
+    client_ip_header: Option<&str>,
+) -> String {
+    if let Some(custom) = client_ip_header.map(str::trim).filter(|s| !s.is_empty()) {
+        let lower = custom.to_ascii_lowercase();
+        if let Some(v) = headers.get(lower.as_str()).and_then(|h| h.to_str().ok())
+            && let Some(ip) = parse_ip_header_value(&lower, v)
+        {
+            return ip;
+        }
+    }
     if cloud_mode
         && let Some(v) = headers
             .get("x-umami-client-ip")
             .and_then(|h| h.to_str().ok())
+        && let Some(ip) = parse_ip_header_value("x-umami-client-ip", v)
     {
-        let trimmed = v.trim();
-        if !trimmed.is_empty() {
-            return normalize_ip(trimmed);
-        }
+        return ip;
     }
     for name in IP_HEADERS {
         let Some(val) = headers.get(*name).and_then(|h| h.to_str().ok()) else {
             continue;
         };
-        let val = val.trim();
-        if val.is_empty() {
-            continue;
-        }
-        if *name == "x-forwarded-for" {
-            if let Some(first) = val.split(',').map(str::trim).find(|s| !s.is_empty()) {
-                return normalize_ip(first);
-            }
-        } else if *name == "forwarded" {
-            for elem in val.split(',') {
-                for param in elem.split(';') {
-                    let p = param.trim();
-                    if p.len() > 4 && p[..4].eq_ignore_ascii_case("for=") {
-                        let node = p[4..].trim().trim_matches('"');
-                        if !node.is_empty()
-                            && !node.eq_ignore_ascii_case("unknown")
-                            && !node.starts_with('_')
-                        {
-                            return normalize_ip(node);
-                        }
-                    }
-                }
-            }
-        } else {
-            return normalize_ip(val);
+        if let Some(ip) = parse_ip_header_value(name, val) {
+            return ip;
         }
     }
     String::new()
@@ -453,9 +471,13 @@ pub fn extract_client_info(
                 .map(ToString::to_string)
         })
         .unwrap_or_default();
-    let ip = payload_ip
-        .map(normalize_ip)
-        .unwrap_or_else(|| get_ip_address(headers, config.cloud_mode));
+    let ip = payload_ip.map(normalize_ip).unwrap_or_else(|| {
+        get_ip_address(
+            headers,
+            config.cloud_mode,
+            config.client_ip_header.as_deref(),
+        )
+    });
     let loc = lookup_location(&ip, headers, payload_ip.is_some(), config, geo_reader);
     let browser = payload_browser
         .map(ToString::to_string)
@@ -476,5 +498,29 @@ pub fn extract_client_info(
         country: loc.as_ref().and_then(|l| l.country.clone()),
         region: loc.as_ref().and_then(|l| l.region.clone()),
         city: loc.as_ref().and_then(|l| l.city.clone()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use http::HeaderValue;
+
+    #[test]
+    fn client_ip_header_takes_precedence_and_falls_back_when_blank() {
+        let mut h = HeaderMap::new();
+        h.insert("x-umami-client-ip", HeaderValue::from_static("1.2.3.4"));
+        h.insert("x-real-ip", HeaderValue::from_static("9.8.7.6"));
+        assert_eq!(
+            get_ip_address(&h, false, Some("x-umami-client-ip")),
+            "1.2.3.4"
+        );
+        assert_eq!(get_ip_address(&h, false, None), "9.8.7.6");
+
+        h.insert("x-umami-client-ip", HeaderValue::from_static("   "));
+        assert_eq!(
+            get_ip_address(&h, false, Some("x-umami-client-ip")),
+            "9.8.7.6"
+        );
     }
 }

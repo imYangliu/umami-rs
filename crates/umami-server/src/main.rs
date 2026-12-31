@@ -19,6 +19,45 @@ async fn main() -> anyhow::Result<()> {
         )
         .init();
 
+    let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("import-prisma") {
+        let mut from_url: Option<String> = None;
+        let mut to_url: Option<String> = std::env::var("DATABASE_URL").ok();
+        let mut force = false;
+        let mut i = 2;
+        while i < args.len() {
+            match args[i].as_str() {
+                "--from" => {
+                    i += 1;
+                    from_url = args.get(i).cloned();
+                }
+                "--to" => {
+                    i += 1;
+                    to_url = args.get(i).cloned();
+                }
+                "--force" => {
+                    force = true;
+                }
+                other => {
+                    anyhow::bail!(
+                        "Unknown import-prisma argument: {other}\nUsage: umami-server import-prisma --from <PG_URL> [--to <TARGET_URL>] [--force]"
+                    );
+                }
+            }
+            i += 1;
+        }
+        let from_url = from_url.context("--from <SOURCE_POSTGRES_URL> is required")?;
+        let to_url = to_url.context("--to <TARGET_URL> or DATABASE_URL env var is required")?;
+        let summary = umami_db::prisma_import::import_from_prisma(&from_url, &to_url, force)
+            .await
+            .context("Prisma import failed")?;
+        println!("Import complete (source -> target row counts verified):");
+        for (table, src_cnt, dst_cnt) in summary {
+            println!("  {table:<24} {src_cnt:>8} -> {dst_cnt:>8}  [OK]");
+        }
+        return Ok(());
+    }
+
     let config = AppConfig::from_env().map_err(anyhow::Error::msg)?;
     let db = DbPools::connect_and_migrate(&config.database_url)
         .await

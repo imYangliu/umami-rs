@@ -111,29 +111,54 @@ server {
 }
 ```
 
-### Option B: Embedded Single-Process Hosting (`STATIC_DIR`)
-Point `umami-server` at a directory containing your built static SPA (`index.html`):
+### Option B: Embedded Single-Process / All-in-One Docker (`STATIC_DIR`)
+The repository's default `Dockerfile` builds a pure-static Vite SPA from `frontend/` and copies it to `/app/public` (`STATIC_DIR=/app/public`), running as non-root UID/GID `1000:1000` with SQLite WAL at `/data/umami.db`.
+
+You can also point any standalone `umami-server` binary at a built static SPA (`index.html`):
 
 ```bash
 STATIC_DIR=/var/www/umami-frontend/dist \
-TRACKER_SCRIPT_PATH=/var/www/umami-frontend/dist/script.js \
-RECORDER_SCRIPT_PATH=/var/www/umami-frontend/dist/recorder.js \
 APP_SECRET="$APP_SECRET" \
 ./umami-server
 ```
 
-- Client-side SPA routes (e.g., `/websites/abc`, `/settings`) return **HTTP 200** with `index.html`.
+- Client-side SPA routes (e.g., `/websites/abc`, `/settings`) return **HTTP 200** with `index.html` when `Accept` includes `text/html`.
 - Unknown `/api/*` routes still return **JSON HTTP 404**.
-- Missing explicitly configured `TRACKER_SCRIPT_PATH` / `RECORDER_SCRIPT_PATH` files return a non-cacheable **HTTP 404** (never a cached empty 200).
+- Tracker/recorder script precedence: explicit `TRACKER_SCRIPT_PATH` / `RECORDER_SCRIPT_PATH` (missing returns a non-cacheable **HTTP 404**) → `<STATIC_DIR>/script.js` (`recorder.js`) → built-in embedded Umami v3 assets.
 
 ---
 
-## Ad-Blocker-Friendly Aliases
+## Ad-Blocker-Friendly Aliases & Custom IP Header
 
 ```bash
 TRACKER_SCRIPT_NAME="stats.js,metrics.js"
 COLLECT_API_ENDPOINT="/api/collect"
+CLIENT_IP_HEADER="x-real-ip"
 ```
+
+- When `COLLECT_API_ENDPOINT` is set, `umami-server` both mounts that `POST` route and automatically rewrites `"/api/send"` inside served tracker scripts and aliases.
+- When `CLIENT_IP_HEADER` is set, GeoIP and session hashing prioritize that header and fall back to standard proxy headers if it is missing or blank.
+
+---
+
+## Migrating from Upstream Umami (Prisma PostgreSQL)
+
+Use the built-in `import-prisma` subcommand to migrate losslessly from an upstream Umami v3 Prisma PostgreSQL database (`"user"` table) into either SQLite WAL or `umami-rs` PostgreSQL. It runs in a single atomic transaction and verifies row counts for every migrated table:
+
+```bash
+# Into SQLite WAL (single-container default)
+umami-server import-prisma \
+  --from "postgresql://umami:password@127.0.0.1:5432/umami" \
+  --to "sqlite:///data/umami.db?mode=rwc" \
+  --force
+
+# Or into a fresh umami-rs PostgreSQL database
+umami-server import-prisma \
+  --from "postgresql://umami:password@old-db:5432/umami" \
+  --to "postgresql://umami:password@new-db:5432/umami"
+```
+
+If `--to` is omitted, `DATABASE_URL` is used. Omit `--force` to abort safely when the target database already contains websites or events.
 
 ---
 
