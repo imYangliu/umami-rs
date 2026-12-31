@@ -1,0 +1,20 @@
+[package]
+name = "umami-analytics"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+futures-util = { version = "0.3", default-features = false }
+umami-core.workspace = true
+umami-db.workspace = true
+sea-query.workspace = true
+sea-query-binder.workspace = true
+sqlx.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+chrono.workspace = true
+chrono-tz.workspace = true
+rust_decimal.workspace = true
+percent-encoding.workspace = true

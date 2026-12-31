@@ -1,0 +1,67 @@
+services:
+  # Default: zero-dependency standalone SQLite WAL deployment
+  umami-rs:
+    build: .
+    image: umami-rs:latest
+    container_name: umami-rs
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "3000"
+      DATABASE_URL: "sqlite:///data/umami.db?mode=rwc"
+      # REQUIRED: set a strong random secret (openssl rand -hex 32)
+      APP_SECRET: "${APP_SECRET:?Set APP_SECRET in .env or environment}"
+      TWO_FACTOR_ENCRYPTION_KEY: "${TWO_FACTOR_ENCRYPTION_KEY:-}"
+      INGEST_BATCH_SIZE: "${INGEST_BATCH_SIZE:-500}"
+      INGEST_FLUSH_MS: "${INGEST_FLUSH_MS:-100}"
+      MCP_ENABLED: "${MCP_ENABLED:-0}"
+      RUST_LOG: "${RUST_LOG:-info,umami_server=info,umami_db=info}"
+    volumes:
+      - umami-data:/data
+
+  # Optional PostgreSQL profile:
+  #   docker compose --profile postgres up -d
+  postgres:
+    profiles: ["postgres"]
+    image: postgres:16-alpine
+    container_name: umami-rs-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: umami
+      POSTGRES_USER: umami
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-umami}"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U umami -d umami"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  umami-rs-postgres:
+    profiles: ["postgres"]
+    build: .
+    image: umami-rs:latest
+    container_name: umami-rs-pg
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "3001:3000"
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "3000"
+      DATABASE_URL: "postgresql://umami:${POSTGRES_PASSWORD:-umami}@postgres:5432/umami"
+      APP_SECRET: "${APP_SECRET:?Set APP_SECRET in .env or environment}"
+      TWO_FACTOR_ENCRYPTION_KEY: "${TWO_FACTOR_ENCRYPTION_KEY:-}"
+      INGEST_BATCH_SIZE: "${INGEST_BATCH_SIZE:-500}"
+      INGEST_FLUSH_MS: "${INGEST_FLUSH_MS:-100}"
+      MCP_ENABLED: "${MCP_ENABLED:-0}"
+      RUST_LOG: "${RUST_LOG:-info,umami_server=info,umami_db=info}"
+
+volumes:
+  umami-data:
+  postgres-data:

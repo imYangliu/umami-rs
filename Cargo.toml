@@ -1,0 +1,90 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/umami-core",
+    "crates/umami-db",
+    "crates/umami-auth",
+    "crates/umami-ingest",
+    "crates/umami-analytics",
+    "crates/umami-mcp",
+    "crates/umami-server",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+authors = ["umami-rs contributors"]
+description = "High-performance, drop-in Rust rewrite of the Umami v3 web analytics backend supporting SQLite (WAL) and PostgreSQL."
+readme = "README.md"
+repository = "https://github.com/imYangliu/umami-rs"
+keywords = ["analytics", "umami", "axum", "sqlite", "postgresql"]
+categories = ["web-programming::http-server", "database"]
+
+[workspace.dependencies]
+# Internal crates
+umami-core = { path = "crates/umami-core" }
+umami-db = { path = "crates/umami-db" }
+umami-auth = { path = "crates/umami-auth" }
+umami-ingest = { path = "crates/umami-ingest" }
+umami-analytics = { path = "crates/umami-analytics" }
+umami-mcp = { path = "crates/umami-mcp" }
+
+# Async & Web
+tokio = { version = "1", features = ["full"] }
+axum = { version = "0.8", features = ["macros"] }
+tower = { version = "0.5", features = ["util"] }
+tower-http = { version = "0.6", features = ["cors", "fs", "trace", "compression-gzip", "limit", "set-header"] }
+http = "1"
+
+# Database & Query AST
+sqlx = { version = "0.8", default-features = false, features = [
+    "runtime-tokio-rustls",
+    "postgres",
+    "sqlite",
+    "chrono",
+    "uuid",
+    "rust_decimal",
+    "json",
+] }
+libsqlite3-sys = "0.30"
+sea-query = { version = "0.32", features = ["thread-safe", "backend-postgres", "backend-sqlite", "with-chrono", "with-uuid", "with-json", "with-rust_decimal"] }
+sea-query-binder = { version = "0.7", features = ["sqlx-postgres", "sqlx-sqlite", "with-chrono", "with-uuid", "with-json", "with-rust_decimal"] }
+
+# Serialization & Types
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uuid = { version = "1", features = ["v4", "v5", "v7", "serde"] }
+chrono = { version = "0.4", features = ["serde"] }
+chrono-tz = "0.10"
+rust_decimal = { version = "1", features = ["serde", "serde-with-float"] }
+thiserror = "2"
+anyhow = "1"
+
+# Crypto, Auth & 2FA
+sha2 = "0.10"
+sha1 = "0.10"
+md-5 = "0.10"
+hmac = "0.12"
+pbkdf2 = { version = "0.12", features = ["hmac"] }
+aes-gcm = "0.10"
+base64 = "0.22"
+data-encoding = "2"
+hex = "0.4"
+rand = "0.8"
+jsonwebtoken = "9"
+bcrypt = "0.17"
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
+maxminddb = "0.24"
+ipnet = "2"
+
+# Caching, Regex, Compression & Observability
+regex = "1"
+flate2 = "1"
+zstd = "0.13"
+url = "2"
+percent-encoding = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+dotenvy = "0.15"

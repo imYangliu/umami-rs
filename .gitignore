@@ -1,0 +1,27 @@
+# Rust build artifacts
+/target/
+
+# Local environment & secrets
+.env
+.env.*
+!.env.example
+
+# SQLite databases
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+
+# Optional static frontend build outputs
+/frontend/dist/
+/frontend/node_modules/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.idea/
+.vscode/
